@@ -1,1 +1,77 @@
 @import "tailwindcss";
+
+:root {
+  --gold: #C5A15B;
+  --gold-dark: #A5823F;
+  --gold-light: #E8D9B5;
+
+  --navy: #292A2D;
+  --background: #FAF8F5;
+  --surface: #FFFFFF;
+  --beige: #F3EFEA;
+  --border: #E6DFD5;
+
+  --text-primary: #292A2D;
+  --text-secondary: #787166;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: "Plus Jakarta Sans", sans-serif;
+  background: var(--background);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+  transition: all 0.2s ease;
+}
+
+::selection {
+  background: var(--gold-light);
+  color: var(--navy);
+}
+
+code,
+pre,
+.font-mono {
+  font-family: "JetBrains Mono", monospace;
+}
+
+/* Premium gold accents */
+.gold-accent {
+  color: var(--gold-dark);
+}
+
+.gold-surface {
+  background: var(--gold-light);
+}
+
+.gold-button {
+  background: var(--gold);
+  color: #FFFFFF;
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  padding: 10px 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gold-button:hover {
+  background: var(--gold-dark);
+  border-color: var(--gold-dark);
+}
+
+/* Premium dashboard cards */
+.premium-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 3px 12px rgba(41, 42, 45, 0.04);
+}
