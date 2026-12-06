@@ -1,24 +1,47 @@
-# InsureFlow Domain Events Catalog
+# InsureFlow domain events catalog
+
+Every event travels in the same envelope:
+
+```json
+{
+  "id": "EVT-B532ED4F",
+  "seq": 48,
+  "name": "policy_verified",
+  "timestamp": "2026-12-06T21:25:51.120Z",
+  "correlationId": "COR-7B79EF03",
+  "causationId": "EVT-1A2B3C4D",
+  "source": "handler",
+  "emittedBy": "policy-verifier",
+  "status": "processed",
+  "deliveries": [{ "handler": "customer-notifier", "status": "processed", "attempts": 1 }],
+  "payload": { "claimId": "CLM-59A7BA", "policyNumber": "POL-8841" }
+}
+```
+
+`source` is one of `customer`, `staff`, `device`, `handler` or `system`.
+
+## Claim lifecycle
 
 | Event Name | Purpose | Producer | Handler(s) | Post-Processing Action |
 | :--- | :--- | :--- | :--- | :--- |
-| claim_submitted | Initiates claim lifecycle | Customer Form / API | Policy & Risk Handler | Emits policy_verified or policy_verification_failed, and optionally claim_flagged |
-| policy_verified | Confirms policy format (POL-XXXX) | Policy Handler | Claim Status Handler | Moves status to Under Review and emits customer_notified |
-| policy_verification_failed | Flags invalid policy numbers | Policy Handler | Rejection Handler | Moves status to Rejected and emits customer_notified |
-| document_uploaded | Attaches accident evidence | Customer / Staff UI | Document Handler | Appends file metadata to claim record |
-| claim_flagged | Flags high-value (>40 000 zł) or brief claims | Risk Handler | Risk Status Handler | Sets status to Flagged with audit reason |
-| adjuster_assigned | Assigns a specialist to review | Staff Dashboard | Assignment Handler | Saves adjuster name and emits customer_notified |
-| claim_approved | Approves claim for payout | Staff Dashboard | Approval Handler | Sets status to Approved and emits customer_notified |
-| claim_rejected | Denies claim after review | Staff Dashboard | Rejection Handler | Sets status to Rejected and emits customer_notified |
-| customer_notified | Logs customer status alerts | Multiple Handlers | Notification Handler | Persists alert to customer notification inbox |
-| payment_processed | Records payout on approved claims | Staff Payment Action | Payment Handler | Sets status to Paid, records ref, emits customer_notified |
+| claim_submitted | Starts a claim | Customer form / telematics-claim-opener | policy-verifier, risk-screener, fraud-detector | Emits policy_verified or policy_verification_failed, maybe claim_flagged / fraud.suspected |
+| policy_verified | Policy format is valid (POL-XXXX) | policy-verifier | customer-notifier | Status → Under Review |
+| policy_verification_failed | Policy number is invalid | policy-verifier | customer-notifier | Status → Rejected |
+| document_uploaded | Evidence attached | Customer / staff | — | Added to the claim |
+| claim_flagged | Claim put on hold | risk-screener, risk-escalation | — | Status → Flagged, reason recorded |
+| adjuster_assigned | Specialist assigned | Staff | customer-notifier | Adjuster saved |
+| claim_approved | Approved for payout (blocked if risk ≥ 60) | Staff | customer-notifier | Status → Approved |
+| claim_rejected | Denied after review | Staff | customer-notifier | Status → Rejected |
+| payment_processed | Payout sent (Approved claims only) | Staff | customer-notifier | Status → Paid, reference saved |
+| customer_notified | Message for the customer | customer-notifier | email-gateway | Added to the notification inbox, e-mail sent |
 
 ## Hardware (ESP32) events
 
 | Event Name | Purpose | Producer | Handler(s) | Post-Processing Action |
 | :--- | :--- | :--- | :--- | :--- |
-| accident.detected | Reports a car crash or SOS press with GPS position | ESP32 crash/SOS sensor (`POST /api/accident-events`) | Accident Handler | Logs the event and emits claim_submitted (automatic emergency claim) |
-| emergency.dispatched | Tells the dispatch device that help is on the way | Backend (`GET /api/dispatch-latest`) | ESP32 dispatch alert | Flashes red/blue LEDs, plays the siren buzzer, prints the event |
+| accident.detected | Reports a car crash or SOS press with GPS position | ESP32 crash/SOS sensor (`POST /api/accident-events`) | telematics-claim-opener, fraud-detector | Emits claim_submitted (automatic emergency claim) and emergency.dispatched |
+| emergency.dispatched | Tells the dispatch device that help is on the way | telematics-claim-opener (read by `GET /api/dispatch-latest`) | ESP32 dispatch alert | Flashes red/blue LEDs, plays the siren buzzer, prints the event |
+| kiosk.request.created | Ticket from a branch kiosk | ESP32 kiosk (`POST /api/kiosk-events`) | — | Logged |
 
 Example payloads:
 
@@ -29,3 +52,20 @@ Example payloads:
 ```json
 {"hasEvent":true,"eventId":"<id>","event":"emergency.dispatched","claimId":"CLM-911","policeNotified":true,"lat":52.2297,"lng":21.0122,"etaMin":6}
 ```
+
+## Security events
+
+| Event Name | Purpose | Producer | Handler(s) | Post-Processing Action |
+| :--- | :--- | :--- | :--- | :--- |
+| fraud.suspected | A fraud or threat rule fired | fraud-detector | risk-escalation | Alert recorded, claim risk score raised; high/critical → claim_flagged |
+
+```json
+{"ruleId":"IMPOSSIBLE_TRAVEL","severity":"critical","score":60,"reason":"CAR-PL-777 \"moved\" 517 km in 0.1 min","claimId":"CLM-4F884C","vehicleId":"CAR-PL-777","triggerEventId":"EVT-…"}
+```
+
+## Platform events
+
+| Event Name | Purpose | Producer | Post-Processing Action |
+| :--- | :--- | :--- | :--- |
+| system.dead_lettered | A handler failed 3 times | Event bus | Entry added to the dead-letter queue |
+| system.dead_letter_recovered | A dead letter was retried successfully | Event bus | Entry removed from the dead-letter queue |

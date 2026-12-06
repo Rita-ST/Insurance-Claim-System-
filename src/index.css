@@ -1,77 +1,61 @@
 @import "tailwindcss";
 
-:root {
-  --gold: #C5A15B;
-  --gold-dark: #A5823F;
-  --gold-light: #E8D9B5;
+/* InsureFlow palette: gold, cream and charcoal, plus three signal colours
+   that always mean the same thing: device = blue, alert = red, ok = green. */
+@theme {
+  --color-cream: #FAF8F5;
+  --color-sand: #F3EFEA;
+  --color-line: #E6DFD5;
+  --color-ink: #292A2D;
+  --color-muted: #787166;
+  --color-gold: #C5A15B;
+  --color-gold-dark: #8C6C2E;
+  --color-gold-soft: #F1E6CC;
+  --color-device: #3D6A8A;
+  --color-device-soft: #E3ECF2;
+  --color-alert: #B4412F;
+  --color-alert-soft: #F6E1DC;
+  --color-ok: #4E7A4F;
+  --color-ok-soft: #E2EDDF;
+  --color-staff: #6B5B95;
+  --color-staff-soft: #ECE8F4;
 
-  --navy: #292A2D;
-  --background: #FAF8F5;
-  --surface: #FFFFFF;
-  --beige: #F3EFEA;
-  --border: #E6DFD5;
-
-  --text-primary: #292A2D;
-  --text-secondary: #787166;
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
-* {
-  box-sizing: border-box;
-}
-
+html,
 body {
   margin: 0;
-  min-height: 100vh;
-  font-family: "Plus Jakarta Sans", sans-serif;
-  background: var(--background);
-  color: var(--text-primary);
+  background: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
-button {
-  font-family: inherit;
-  transition: all 0.2s ease;
-}
-
 ::selection {
-  background: var(--gold-light);
-  color: var(--navy);
+  background: var(--color-gold-soft);
 }
 
-code,
-pre,
-.font-mono {
-  font-family: "JetBrains Mono", monospace;
+:focus-visible {
+  outline: 2px solid var(--color-gold-dark);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
-/* Premium gold accents */
-.gold-accent {
-  color: var(--gold-dark);
+/* A new event slides onto the rail; the only ambient motion on the page. */
+@keyframes arrive {
+  from { opacity: 0; transform: translateY(-6px); background: var(--color-gold-soft); }
+  to { opacity: 1; transform: none; }
 }
+.arrive { animation: arrive 0.6s ease-out; }
 
-.gold-surface {
-  background: var(--gold-light);
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgb(197 161 91 / 0.55); }
+  100% { box-shadow: 0 0 0 10px rgb(197 161 91 / 0); }
 }
+.pulse { animation: pulse-ring 0.9s ease-out; }
 
-.gold-button {
-  background: var(--gold);
-  color: #FFFFFF;
-  border: 1px solid var(--gold);
-  border-radius: 8px;
-  padding: 10px 18px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.gold-button:hover {
-  background: var(--gold-dark);
-  border-color: var(--gold-dark);
-}
-
-/* Premium dashboard cards */
-.premium-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: 0 3px 12px rgba(41, 42, 45, 0.04);
+@media (prefers-reduced-motion: reduce) {
+  .arrive, .pulse { animation: none; }
 }

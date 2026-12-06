@@ -1,146 +1,297 @@
-import express from 'express';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import express, { type Request, type Response } from 'express';
 import cors from 'cors';
-import { v4 as uuidv4 } from 'uuid';
-import { dispatcher } from './events/eventEngine';
-import { readDb, writeDb } from './storage/jsonDb';
-import { ClaimRecord } from './events/types';
+import { createInsureFlow } from './insureflow';
+import type { BusNotification } from './events/eventBus';
+import { EVENT_NAMES, type DomainEvent } from './events/types';
+import { RULES } from './security/fraudDetector';
+import { runScenario, SCENARIOS } from './scenarios';
+
+// ─── Live stream (Server-Sent Events) ────────────────────────────────────────
+const clients = new Set<Response>();
+const broadcast = (n: BusNotification | { type: 'faults'; faults: string[] }) => {
+  const data = `data: ${JSON.stringify(n)}\n\n`;
+  for (const res of clients) res.write(data);
+};
+
+const flow = createInsureFlow({
+  dataFile: process.env.DATA_FILE ?? path.join(__dirname, '../data.json'),
+  onChange: broadcast,
+});
+const { bus } = flow;
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '32kb' }));
 
-// Retrieve current state (claims, eventLog, notifications)
-app.get('/api/state', (_req, res) => {
-  res.json(readDb());
-});
-
-// Submit a new claim (Event Producer)
-app.post('/api/claims', (req, res) => {
-  const { customerName, customerEmail, policyNumber, vehicleReg, accidentDate, description, estimatedAmount, documentName } = req.body;
-  if (!customerName || !policyNumber || !estimatedAmount) {
-    return res.status(400).json({ error: 'Missing required claim fields.' });
+// ─── Small validation helpers ────────────────────────────────────────────────
+type Rule = { required?: boolean; max?: number; pattern?: RegExp; number?: { min: number; max: number } };
+function validate(body: any, rules: Record<string, Rule>): string[] {
+  const errors: string[] = [];
+  for (const [field, r] of Object.entries(rules)) {
+    const v = body?.[field];
+    if (v === undefined || v === null || v === '') {
+      if (r.required) errors.push(`${field} is required`);
+      continue;
+    }
+    if (r.number) {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < r.number.min || n > r.number.max)
+        errors.push(`${field} must be a number between ${r.number.min} and ${r.number.max}`);
+      continue;
+    }
+    if (typeof v !== 'string') errors.push(`${field} must be text`);
+    else if (r.max && v.length > r.max) errors.push(`${field} is too long (max ${r.max})`);
+    else if (r.pattern && !r.pattern.test(v)) errors.push(`${field} has an invalid format`);
   }
+  return errors;
+}
+const bad = (res: Response, errors: string[]) => res.status(400).json({ error: errors.join('; '), errors });
 
-  const db = readDb();
-  const newClaim: ClaimRecord = {
-    id: `CLM-${uuidv4().slice(0, 6).toUpperCase()}`,
-    customerName,
-    customerEmail,
-    policyNumber,
-    vehicleReg,
-    accidentDate,
-    description,
-    estimatedAmount: Number(estimatedAmount),
-    status: 'Submitted',
-    documents: [],
-    createdAt: new Date().toISOString(),
+const claimOr404 = (req: Request, res: Response) => {
+  const claim = flow.model.claims.get(String(req.params.id));
+  if (!claim) res.status(404).json({ error: 'Claim not found' });
+  return claim;
+};
+
+const stateView = () => {
+  const m = flow.model;
+  return {
+    claims: [...m.claims.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    notifications: m.notifications.slice(0, 100),
+    alerts: m.alerts,
+    dispatches: m.dispatches.slice(0, 20),
+    deadLetters: bus.deadLetters,
+    faults: bus.faultsActive(),
+    stats: {
+      events: bus.log.length,
+      deadLetters: bus.deadLetters.length,
+      alerts: m.alerts.length,
+      flagged: [...m.claims.values()].filter((c) => c.status === 'Flagged').length,
+    },
   };
+};
 
-  db.claims.unshift(newClaim);
-  writeDb(db);
+// ─── Read side ───────────────────────────────────────────────────────────────
+app.get('/', (_req, res) =>
+  res.json({ status: 'ok', service: 'InsureFlow EDP Backend', docs: 'see README.md', stream: '/api/stream' }),
+);
+app.get('/api/state', (_req, res) => res.json(stateView()));
 
-  dispatcher.publish('claim_submitted', {
-    claimId: newClaim.id,
-    policyNumber: newClaim.policyNumber,
-    estimatedAmount: newClaim.estimatedAmount,
-    description: newClaim.description,
+app.get('/api/events', (req, res) => {
+  const { correlationId, name } = req.query;
+  const limit = Math.min(Number(req.query.limit) || 200, 1000);
+  let events: DomainEvent[] = bus.log;
+  if (correlationId) events = events.filter((e) => e.correlationId === correlationId);
+  if (name) events = events.filter((e) => e.name === name);
+  res.json(events.slice(-limit).reverse());
+});
+
+app.get('/api/claims/:id/timeline', (req, res) => {
+  const claim = claimOr404(req, res);
+  if (!claim) return;
+  res.json({ claim, events: bus.log.filter((e) => e.correlationId === claim.correlationId) });
+});
+
+app.get('/api/catalog', (_req, res) =>
+  res.json({ events: EVENT_NAMES, handlers: bus.handlers(), fraudRules: RULES, scenarios: SCENARIOS }),
+);
+
+app.get('/api/stream', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
   });
+  res.write(`data: ${JSON.stringify({ type: 'hello', events: bus.log.slice(-60) })}\n\n`);
+  clients.add(res);
+  const ping = setInterval(() => res.write(': ping\n\n'), 15000);
+  req.on('close', () => {
+    clearInterval(ping);
+    clients.delete(res);
+  });
+});
 
-  if (documentName) {
-    dispatcher.publish('document_uploaded', { claimId: newClaim.id, fileName: documentName });
+// ─── Commands (event producers) ──────────────────────────────────────────────
+app.post('/api/claims', (req, res) => {
+  const errors = validate(req.body, {
+    customerName: { required: true, max: 80 },
+    customerEmail: { required: true, max: 120, pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/ },
+    policyNumber: { required: true, max: 20 },
+    vehicleReg: { max: 15 },
+    accidentDate: { required: true, pattern: /^\d{4}-\d{2}-\d{2}$/ },
+    description: { required: true, max: 2000 },
+    estimatedAmount: { required: true, number: { min: 1, max: 5_000_000 } },
+    documentName: { max: 120 },
+  });
+  if (errors.length) return bad(res, errors);
+
+  const b = req.body;
+  const claimId = `CLM-${randomUUID().slice(0, 6).toUpperCase()}`;
+  const evt = bus.publish(
+    'claim_submitted',
+    {
+      claimId,
+      channel: 'web',
+      customerName: b.customerName.trim(),
+      customerEmail: b.customerEmail.trim(),
+      policyNumber: b.policyNumber.trim().toUpperCase(),
+      vehicleReg: (b.vehicleReg ?? '').trim().toUpperCase(),
+      accidentDate: b.accidentDate,
+      description: b.description.trim(),
+      estimatedAmount: Number(b.estimatedAmount),
+    },
+    { source: 'customer' },
+  );
+  if (b.documentName) {
+    bus.publish(
+      'document_uploaded',
+      { claimId, fileName: b.documentName },
+      { correlationId: evt.correlationId, causationId: evt.id, source: 'customer' },
+    );
   }
-
-  res.status(201).json(readDb());
+  res.status(202).json({ accepted: true, claimId, correlationId: evt.correlationId, eventId: evt.id });
 });
 
-// Assign an adjuster (Event Producer)
-app.post('/api/claims/:id/assign', (req, res) => {
-  dispatcher.publish('adjuster_assigned', { claimId: req.params.id, adjusterName: req.body.adjusterName });
-  res.json(readDb());
-});
+const staffCommand =
+  (handler: (req: Request, res: Response, claim: any) => void) => (req: Request, res: Response) => {
+    const claim = claimOr404(req, res);
+    if (claim) handler(req, res, claim);
+  };
+const meta = (claim: any, source: 'staff' | 'customer' = 'staff') => ({ correlationId: claim.correlationId, source });
 
-// Approve or Reject claim (Event Producer)
-app.post('/api/claims/:id/decision', (req, res) => {
-  const { decision } = req.body;
-  if (decision === 'approve') {
-    dispatcher.publish('claim_approved', { claimId: req.params.id });
-  } else {
-    dispatcher.publish('claim_rejected', { claimId: req.params.id });
-  }
-  res.json(readDb());
-});
+app.post(
+  '/api/claims/:id/documents',
+  staffCommand((req, res, claim) => {
+    const errors = validate(req.body, { fileName: { required: true, max: 120 } });
+    if (errors.length) return bad(res, errors);
+    const evt = bus.publish('document_uploaded', { claimId: claim.id, fileName: req.body.fileName }, meta(claim, 'customer'));
+    res.status(202).json({ accepted: true, eventId: evt.id });
+  }),
+);
 
-// Process payment (Guarded: Approved claims only)
-app.post('/api/claims/:id/pay', (req, res) => {
-  const db = readDb();
-  const claim = db.claims.find((c) => c.id === req.params.id);
-  if (!claim || claim.status !== 'Approved') {
-    return res.status(400).json({ error: 'Payment is strictly restricted to Approved claims.' });
-  }
-  const reference = `PAY-${uuidv4().slice(0, 8).toUpperCase()}`;
-  dispatcher.publish('payment_processed', { claimId: claim.id, amount: claim.estimatedAmount, reference });
-  res.json(readDb());
-});
+app.post(
+  '/api/claims/:id/assign',
+  staffCommand((req, res, claim) => {
+    const errors = validate(req.body, { adjusterName: { required: true, max: 60 } });
+    if (errors.length) return bad(res, errors);
+    const evt = bus.publish('adjuster_assigned', { claimId: claim.id, adjusterName: req.body.adjusterName }, meta(claim));
+    res.status(202).json({ accepted: true, eventId: evt.id });
+  }),
+);
 
-const PORT = 4000;
+app.post(
+  '/api/claims/:id/decision',
+  staffCommand((req, res, claim) => {
+    const { decision, reason } = req.body ?? {};
+    if (decision !== 'approve' && decision !== 'reject') return bad(res, ['decision must be "approve" or "reject"']);
+    if (['Rejected', 'Paid'].includes(claim.status)) return bad(res, [`Claim is already ${claim.status}`]);
+    if (decision === 'approve' && claim.riskScore >= 60)
+      return bad(res, [`Blocked: risk score ${claim.riskScore} ≥ 60. Clear the security alerts first.`]);
+    const evt =
+      decision === 'approve'
+        ? bus.publish('claim_approved', { claimId: claim.id }, meta(claim))
+        : bus.publish('claim_rejected', { claimId: claim.id, reason: String(reason ?? '').slice(0, 200) }, meta(claim));
+    res.status(202).json({ accepted: true, eventId: evt.id });
+  }),
+);
 
-// Hardware ESP32 Kiosk Producer Endpoint
-app.post("/api/kiosk-events", (req, res) => {
-  const { kioskId = "branch-desk-01", ticket, requestType, priority = "normal" } = req.body;
-  if (!ticket || !requestType) return res.status(400).json({ error: "Missing ticket or requestType" });
-  const evt = dispatcher.publish("kiosk.request.created", {
-    kioskId,
-    ticket,
-    requestType,
-    priority,
-    summary: `[${kioskId}] Ticket ${ticket}: ${requestType.toUpperCase()} (${priority})`
+app.post(
+  '/api/claims/:id/pay',
+  staffCommand((_req, res, claim) => {
+    if (claim.status !== 'Approved') return bad(res, ['Payment is only allowed for Approved claims.']);
+    const reference = `PAY-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const evt = bus.publish('payment_processed', { claimId: claim.id, amount: claim.estimatedAmount, reference }, meta(claim));
+    res.status(202).json({ accepted: true, eventId: evt.id, reference });
+  }),
+);
+
+// ─── Hardware producers / consumers (ESP32 via Wokwi) ────────────────────────
+app.post('/api/accident-events', (req, res) => {
+  const b = req.body ?? {};
+  const errors = validate(b, {
+    vehicleId: { required: true, max: 20, pattern: /^[A-Z0-9-]+$/ },
+    trigger: { max: 30 },
+    impactSeverity: { number: { min: 0, max: 100 } },
+    lat: { required: true, number: { min: -90, max: 90 } },
+    lng: { required: true, number: { min: -180, max: 180 } },
+    seq: { number: { min: 0, max: 1e9 } },
   });
-  res.status(202).json({ accepted: true, event: evt });
+  if (errors.length) return bad(res, errors);
+  const evt = bus.publish(
+    'accident.detected',
+    {
+      vehicleId: b.vehicleId,
+      seq: Number(b.seq ?? 0),
+      trigger: b.trigger ?? 'high_g_impact',
+      impactSeverity: Number(b.impactSeverity ?? 80),
+      lat: Number(b.lat),
+      lng: Number(b.lng),
+    },
+    { source: 'device' },
+  );
+  res.status(202).json({ accepted: true, event: { id: evt.id, name: evt.name, correlationId: evt.correlationId } });
 });
 
-
-// Hardware ESP32 Vehicle Accident & GPS Sensor Endpoint
-app.post("/api/accident-events", (req, res) => {
-  const { vehicleId = "CAR-PL-409", seq = 1, trigger = "high_g_impact", impactSeverity = 80, lat = 52.2297, lng = 21.0122 } = req.body;
-  const evt = dispatcher.publish("accident.detected", {
-    vehicleId,
-    seq,
-    trigger,
-    impactSeverity,
-    lat,
-    lng,
-    summary: `🚨 CRASH ALERT [${vehicleId}] via ${trigger} (${impactSeverity}% G-force) @ GPS (${lat}, ${lng})`
-  });
-  // Automatically open an emergency claim in InsureFlow
-  const estimatedAmount = Math.max(15000, impactSeverity * 600);
-  dispatcher.publish("claim_submitted", {
-    policyNumber: "POL-8841",
-    customerName: `Telematics Auto-Claim (${vehicleId})`,
-    incidentDate: new Date().toISOString().split("T")[0],
-    description: `Automated telemetry crash detection (${trigger}, severity ${impactSeverity}%) at GPS ${lat}, ${lng}. Emergency dispatch notified.`,
-    estimatedAmount
-  });
-  res.status(202).json({ accepted: true, event: evt });
-});
-
-
-// Lightweight endpoint for Consumer ESP32 polling
-app.get("/api/dispatch-latest", (_req, res) => {
-  const state = db.read();
-  const latestCrash = state.eventLog.find((e) => e.name === "accident.detected" || e.name === "claim_submitted");
-  if (!latestCrash) return res.json({ hasEvent: false });
+// Consumer ESP32 polls this for the newest emergency.dispatched event.
+app.get('/api/dispatch-latest', (_req, res) => {
+  const d = flow.model.dispatches[0];
+  if (!d) return res.json({ hasEvent: false });
   res.json({
     hasEvent: true,
-    eventId: latestCrash.id,
-    event: "emergency.dispatched",
-    claimId: latestCrash.payload?.claimId || "CLM-911",
+    eventId: d.eventId,
+    event: 'emergency.dispatched',
+    claimId: d.claimId,
     policeNotified: true,
-    lat: latestCrash.payload?.lat || 52.2297,
-    lng: latestCrash.payload?.lng || 21.0122,
-    etaMin: 6
+    lat: d.lat,
+    lng: d.lng,
+    etaMin: d.etaMin,
   });
 });
 
-app.get("/", (_req, res) => res.json({ status: "ok", service: "InsureFlow EDP Backend", endpoints: ["/api/state", "/api/accident-events", "/api/kiosk-events", "/api/dispatch-latest"] }));
+app.post('/api/kiosk-events', (req, res) => {
+  const { kioskId = 'branch-desk-01', ticket, requestType, priority = 'normal' } = req.body ?? {};
+  const errors = validate({ ticket, requestType }, { ticket: { required: true, max: 20 }, requestType: { required: true, max: 40 } });
+  if (errors.length) return bad(res, errors);
+  const evt = bus.publish(
+    'kiosk.request.created',
+    { kioskId: String(kioskId).slice(0, 40), ticket, requestType, priority, summary: `[${kioskId}] Ticket ${ticket}: ${requestType}` },
+    { source: 'device' },
+  );
+  res.status(202).json({ accepted: true, event: { id: evt.id, name: evt.name } });
+});
 
-app.listen(PORT, () => console.log(`InsureFlow EDP Backend running on http://localhost:${PORT}`));
+// ─── Reliability & ops ───────────────────────────────────────────────────────
+app.post('/api/dlq/:id/retry', async (req, res) => {
+  const result = await bus.retryDeadLetter(String(req.params.id));
+  res.status(result.ok ? 200 : 409).json(result);
+});
+
+app.post('/api/admin/faults', (req, res) => {
+  const { handler, enabled } = req.body ?? {};
+  if (!bus.handlers().some((h) => h.name === handler)) return bad(res, ['Unknown handler']);
+  bus.setFault(handler, Boolean(enabled));
+  broadcast({ type: 'faults', faults: bus.faultsActive() });
+  res.json({ faults: bus.faultsActive() });
+});
+
+app.post('/api/admin/replay', async (_req, res) => {
+  await bus.settle();
+  res.json(flow.replay());
+});
+
+app.post('/api/admin/scenarios/:id', async (req, res) => {
+  const id = String(req.params.id);
+  if (!SCENARIOS.some((s) => s.id === id)) return res.status(404).json({ error: 'Unknown scenario' });
+  void runScenario(id, bus); // runs in the background; watch it on /api/stream
+  res.status(202).json({ accepted: true });
+});
+
+app.post('/api/admin/reset', async (_req, res) => {
+  await flow.reset();
+  res.json({ ok: true });
+});
+
+const PORT = Number(process.env.PORT ?? 4000);
+app.listen(PORT, () => console.log(`InsureFlow EDP backend on http://localhost:${PORT}  (live stream: /api/stream)`));
