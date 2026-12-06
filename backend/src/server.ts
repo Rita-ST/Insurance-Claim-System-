@@ -10,6 +10,7 @@ import { runScenario, SCENARIOS } from './scenarios';
 import { startMqttBridge } from './devices/mqttBridge';
 import { DEVICES, MQTT_PREFIX, topics } from './devices/registry';
 import { MAX_SKEW_SEC, OFFLINE_AFTER_MS } from './devices/gateway';
+import { SIMULATIONS, simulateDevice, type Simulation } from './devices/simulator';
 
 // ─── Live stream (Server-Sent Events) ────────────────────────────────────────
 const clients = new Set<Response>();
@@ -285,6 +286,13 @@ app.get('/api/devices', (_req, res) =>
     registered: DEVICES.map(({ key: _key, ...d }) => d),
   }),
 );
+
+// Demo: send messages through the gateway exactly like the ESP32 (or like an attacker).
+app.post('/api/admin/simulate-device/:kind', (req, res) => {
+  const kind = String(req.params.kind) as Simulation;
+  if (!SIMULATIONS.includes(kind)) return res.status(404).json({ error: `Use one of: ${SIMULATIONS.join(', ')}` });
+  res.json(simulateDevice(flow.gateway, kind));
+});
 
 // ─── Reliability & ops ───────────────────────────────────────────────────────
 app.post('/api/dlq/:id/retry', async (req, res) => {
