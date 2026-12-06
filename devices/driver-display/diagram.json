@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "author": "Rita Gadlela",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "board-ssd1306", "id": "oled1", "top": -110, "left": 150, "attrs": { "i2cAddress": "0x3c" } },
+    { "type": "wokwi-buzzer", "id": "bz1", "top": 120, "left": 230, "attrs": { "volume": "0.3" } },
+    { "type": "wokwi-led", "id": "ledRed", "top": 20, "left": 300, "attrs": { "color": "red" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 85, "left": 280, "attrs": { "value": "220" } },
+    { "type": "wokwi-led", "id": "ledGreen", "top": 20, "left": 360, "attrs": { "color": "green" } },
+    { "type": "wokwi-resistor", "id": "r2", "top": 85, "left": 340, "attrs": { "value": "220" } },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btnOk",
+      "top": 140,
+      "left": -170,
+      "attrs": { "color": "green", "label": "OK" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "oled1:VCC", "esp:3V3", "red", [] ],
+    [ "oled1:GND", "esp:GND.2", "black", [] ],
+    [ "oled1:SDA", "esp:21", "green", [] ],
+    [ "oled1:SCL", "esp:22", "blue", [] ],
+    [ "esp:25", "bz1:1", "purple", [] ],
+    [ "bz1:2", "esp:GND.3", "black", [] ],
+    [ "esp:4", "r1:1", "red", [] ],
+    [ "r1:2", "ledRed:A", "red", [] ],
+    [ "ledRed:C", "esp:GND.3", "black", [] ],
+    [ "esp:5", "r2:1", "green", [] ],
+    [ "r2:2", "ledGreen:A", "green", [] ],
+    [ "ledGreen:C", "esp:GND.3", "black", [] ],
+    [ "btnOk:1.r", "esp:13", "orange", [] ],
+    [ "btnOk:2.r", "esp:GND.1", "black", [] ]
+  ],
+  "dependencies": {}
+}
