@@ -7,6 +7,10 @@ import type { BusNotification } from './events/eventBus';
 import { EVENT_NAMES, type DomainEvent } from './events/types';
 import { RULES } from './security/fraudDetector';
 import { runScenario, SCENARIOS } from './scenarios';
+import { startMqttBridge } from './devices/mqttBridge';
+import { DEVICES, MQTT_PREFIX, topics } from './devices/registry';
+import { MAX_SKEW_SEC, OFFLINE_AFTER_MS } from './devices/gateway';
+import { SIMULATIONS, simulateDevice, type Simulation } from './devices/simulator';
 
 // ─── Live stream (Server-Sent Events) ────────────────────────────────────────
 const clients = new Set<Response>();
@@ -20,6 +24,7 @@ const flow = createInsureFlow({
   onChange: broadcast,
 });
 const { bus } = flow;
+const mqttBridge = startMqttBridge(flow.gateway);
 
 const app = express();
 app.use(cors());
@@ -64,6 +69,9 @@ const stateView = () => {
     dispatches: m.dispatches.slice(0, 20),
     deadLetters: bus.deadLetters,
     faults: bus.faultsActive(),
+    devices: flow.gateway.devices(),
+    vehicles: [...m.vehicles.values()],
+    mqtt: mqttBridge.status,
     stats: {
       events: bus.log.length,
       deadLetters: bus.deadLetters.length,
@@ -260,6 +268,30 @@ app.post('/api/kiosk-events', (req, res) => {
     { source: 'device' },
   );
   res.status(202).json({ accepted: true, event: { id: evt.id, name: evt.name } });
+});
+
+// Signed device messages over HTTP (same format and checks as MQTT).
+// Handy for testing with curl:  curl -X POST --data-binary @msg.txt localhost:4000/api/devices/messages
+app.post('/api/devices/messages', express.text({ type: '*/*', limit: '4kb' }), (req, res) => {
+  const result = flow.gateway.handle(typeof req.body === 'string' ? req.body : '');
+  res.status(result.ok ? 202 : 401).json(result);
+});
+
+app.get('/api/devices', (_req, res) =>
+  res.json({
+    mqtt: mqttBridge.status,
+    topics: { carEvents: topics.carEvents(), display: topics.display('<carId>'), prefix: MQTT_PREFIX },
+    rules: { maxSkewSec: MAX_SKEW_SEC, offlineAfterS: OFFLINE_AFTER_MS / 1000 },
+    devices: flow.gateway.devices(),
+    registered: DEVICES.map(({ key: _key, ...d }) => d),
+  }),
+);
+
+// Demo: send messages through the gateway exactly like the ESP32 (or like an attacker).
+app.post('/api/admin/simulate-device/:kind', (req, res) => {
+  const kind = String(req.params.kind) as Simulation;
+  if (!SIMULATIONS.includes(kind)) return res.status(404).json({ error: `Use one of: ${SIMULATIONS.join(', ')}` });
+  res.json(simulateDevice(flow.gateway, kind));
 });
 
 // ─── Reliability & ops ───────────────────────────────────────────────────────

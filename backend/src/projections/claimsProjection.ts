@@ -4,6 +4,8 @@ import type {
   DomainEvent,
   Notification,
   SecurityAlert,
+  Severity,
+  VehicleStats,
 } from '../events/types';
 
 /**
@@ -16,6 +18,7 @@ export interface ReadModel {
   notifications: Notification[];
   alerts: SecurityAlert[];
   dispatches: Dispatch[];
+  vehicles: Map<string, VehicleStats>;
 }
 
 export const emptyReadModel = (): ReadModel => ({
@@ -23,7 +26,25 @@ export const emptyReadModel = (): ReadModel => ({
   notifications: [],
   alerts: [],
   dispatches: [],
+  vehicles: new Map(),
 });
+
+/** Device security events shown as alerts next to the fraud rules. */
+export const DEVICE_REJECTION_RULES: Record<string, { ruleId: string; severity: Severity; score: number }> = {
+  bad_signature: { ruleId: 'FORGED_DEVICE_MESSAGE', severity: 'critical', score: 0 },
+  replayed_nonce: { ruleId: 'REPLAYED_DEVICE_MESSAGE', severity: 'high', score: 0 },
+  stale_timestamp: { ruleId: 'STALE_DEVICE_MESSAGE', severity: 'medium', score: 0 },
+  unknown_device: { ruleId: 'UNKNOWN_DEVICE', severity: 'high', score: 0 },
+  event_not_allowed: { ruleId: 'UNAUTHORIZED_DEVICE_EVENT', severity: 'high', score: 0 },
+  malformed: { ruleId: 'MALFORMED_DEVICE_MESSAGE', severity: 'low', score: 0 },
+};
+
+function vehicle(model: ReadModel, id: string, at: string): VehicleStats {
+  let v = model.vehicles.get(id);
+  if (!v) model.vehicles.set(id, (v = { vehicleId: id, crashes: 0, harshBraking: 0, lastEventAt: at }));
+  v.lastEventAt = at;
+  return v;
+}
 
 const TERMINAL = new Set(['Rejected', 'Paid']);
 
@@ -144,6 +165,40 @@ export function applyEvent(model: ReadModel, event: DomainEvent): void {
       }
       break;
     }
+    case 'accident.detected':
+      vehicle(model, p.vehicleId, event.timestamp).crashes++;
+      break;
+    case 'driving.harsh_braking':
+      vehicle(model, p.vehicleId, event.timestamp).harshBraking++;
+      break;
+    case 'device.message_rejected': {
+      const rule = DEVICE_REJECTION_RULES[p.reason] ?? DEVICE_REJECTION_RULES.malformed!;
+      model.alerts.unshift({
+        id: event.id,
+        eventId: event.id,
+        correlationId: event.correlationId,
+        ruleId: rule.ruleId,
+        severity: rule.severity,
+        score: rule.score,
+        reason: `${p.deviceId}: ${p.detail}`,
+        vehicleId: p.deviceId,
+        timestamp: event.timestamp,
+      });
+      break;
+    }
+    case 'device.offline':
+      model.alerts.unshift({
+        id: event.id,
+        eventId: event.id,
+        correlationId: event.correlationId,
+        ruleId: 'DEVICE_OFFLINE',
+        severity: 'medium',
+        score: 0,
+        reason: `${p.deviceId} stopped sending heartbeats ${p.silentForS} s ago (unplugged or tampered with?)`,
+        vehicleId: p.deviceId,
+        timestamp: event.timestamp,
+      });
+      break;
     case 'emergency.dispatched':
       model.dispatches.unshift({
         eventId: event.id,
@@ -172,5 +227,6 @@ export function fingerprint(model: ReadModel): string {
     .map((c) => `${c.id}:${c.status}:${c.riskScore}:${c.documents.length}:${c.assignedAdjuster ?? ''}`)
     .sort()
     .join('|');
-  return `${claims}#${model.notifications.length}#${model.alerts.length}#${model.dispatches.length}`;
+  const vehicles = [...model.vehicles.values()].map((v) => `${v.vehicleId}:${v.crashes}:${v.harshBraking}`).sort().join('|');
+  return `${claims}#${model.notifications.length}#${model.alerts.length}#${model.dispatches.length}#${vehicles}`;
 }

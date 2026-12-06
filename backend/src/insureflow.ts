@@ -3,6 +3,7 @@ import { EventBus, type BusNotification } from './events/eventBus';
 import type { DeadLetter, DomainEvent } from './events/types';
 import { applyEvent, emptyReadModel, fingerprint, rebuild, type ReadModel } from './projections/claimsProjection';
 import { checkClaim, checkTelemetry, type Finding } from './security/fraudDetector';
+import { DeviceGateway } from './devices/gateway';
 
 export interface InsureFlowOptions {
   /** JSON file for the event log + DLQ. Omit to keep everything in memory (tests). */
@@ -129,6 +130,24 @@ export function createInsureFlow(opts: InsureFlowOptions = {}) {
     // A real system would call an SMTP / SMS provider here.
   });
 
+  // ─── 8. Driver display: push signed updates to the car's ESP32 screen ──────
+  const gateway = new DeviceGateway(bus);
+  const telematicsClaim = (claimId: string) => {
+    const c = model.claims.get(claimId);
+    return c && c.channel === 'telematics' ? c : undefined;
+  };
+  bus.subscribe('emergency.dispatched', 'driver-display', async ({ event }) => {
+    const p = event.payload;
+    await gateway.sendToDisplay(p.vehicleId, 'emergency.dispatched', { claimId: p.claimId, etaMin: p.etaMin });
+  });
+  for (const name of ['policy_verified', 'claim_flagged', 'claim_approved', 'claim_rejected', 'payment_processed'] as const) {
+    bus.subscribe(name, 'driver-display', async ({ event }) => {
+      const c = telematicsClaim(event.payload.claimId);
+      if (!c) return;
+      await gateway.sendToDisplay(c.vehicleReg, 'claim.status', { claimId: c.id, status: c.status });
+    });
+  }
+
   // ─── restore persisted log ────────────────────────────────────────────────
   if (opts.dataFile && fs.existsSync(opts.dataFile)) {
     try {
@@ -144,6 +163,7 @@ export function createInsureFlow(opts: InsureFlowOptions = {}) {
 
   return {
     bus,
+    gateway,
     get model() {
       return model;
     },

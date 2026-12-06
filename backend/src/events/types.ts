@@ -15,8 +15,12 @@ export const EVENT_NAMES = [
   'customer_notified',
   // IoT / hardware (ESP32)
   'accident.detected',
+  'driving.harsh_braking',
   'emergency.dispatched',
   'kiosk.request.created',
+  'device.online',
+  'device.offline',
+  'device.message_rejected',
   // Security
   'fraud.suspected',
   // Platform / reliability
@@ -122,6 +126,13 @@ export interface SecurityAlert {
   claimId?: string;
   vehicleId?: string;
   timestamp: string;
+}
+
+export interface VehicleStats {
+  vehicleId: string;
+  crashes: number;
+  harshBraking: number;
+  lastEventAt: string;
 }
 
 export interface Dispatch {

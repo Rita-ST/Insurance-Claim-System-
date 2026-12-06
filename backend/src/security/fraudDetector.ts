@@ -17,7 +17,7 @@ export interface Finding {
 
 export interface RuleInfo {
   id: string;
-  appliesTo: 'claim_submitted' | 'accident.detected';
+  appliesTo: 'claim_submitted' | 'accident.detected' | 'device message' | 'heartbeat';
   severity: Severity;
   description: string;
 }
@@ -30,6 +30,12 @@ export const RULES: RuleInfo[] = [
   { id: 'LATE_REPORTING', appliesTo: 'claim_submitted', severity: 'low', description: 'Accident reported more than 90 days after it happened' },
   { id: 'IMPOSSIBLE_TRAVEL', appliesTo: 'accident.detected', severity: 'critical', description: 'Vehicle GPS moved faster than 300 km/h between two crash reports (spoofed telemetry)' },
   { id: 'TELEMETRY_REPLAY', appliesTo: 'accident.detected', severity: 'high', description: 'Device sequence number went backwards within 2 minutes (replayed message)' },
+  { id: 'FORGED_DEVICE_MESSAGE', appliesTo: 'device message', severity: 'critical', description: 'HMAC signature does not match: the message was forged or changed on the way' },
+  { id: 'REPLAYED_DEVICE_MESSAGE', appliesTo: 'device message', severity: 'high', description: 'A captured message was sent again (nonce already used)' },
+  { id: 'STALE_DEVICE_MESSAGE', appliesTo: 'device message', severity: 'medium', description: 'Message timestamp is more than 2 minutes off' },
+  { id: 'UNKNOWN_DEVICE', appliesTo: 'device message', severity: 'high', description: 'Message from a device ID that is not registered' },
+  { id: 'UNAUTHORIZED_DEVICE_EVENT', appliesTo: 'device message', severity: 'high', description: 'A device sent an event it is not allowed to send' },
+  { id: 'DEVICE_OFFLINE', appliesTo: 'heartbeat', severity: 'medium', description: 'Telematics box stopped sending heartbeats for 45 seconds (unplugged or tampered with)' },
   { id: 'DEVICE_FLOOD', appliesTo: 'accident.detected', severity: 'medium', description: '5 or more crash reports from one vehicle within 60 seconds' },
 ];
 

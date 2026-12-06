@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "author": "Rita Gadlela",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-mpu6050", "id": "imu1", "top": -120, "left": 160, "attrs": {} },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btnSos",
+      "top": 140,
+      "left": -170,
+      "attrs": { "color": "red", "label": "SOS" }
+    },
+    { "type": "wokwi-led", "id": "ledStatus", "top": 160, "left": 190, "attrs": { "color": "green" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 225, "left": 170, "attrs": { "value": "220" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "imu1:VCC", "esp:3V3", "red", [] ],
+    [ "imu1:GND", "esp:GND.2", "black", [] ],
+    [ "imu1:SDA", "esp:21", "green", [] ],
+    [ "imu1:SCL", "esp:22", "blue", [] ],
+    [ "btnSos:1.r", "esp:14", "orange", [] ],
+    [ "btnSos:2.r", "esp:GND.1", "black", [] ],
+    [ "esp:2", "r1:1", "green", [] ],
+    [ "r1:2", "ledStatus:A", "green", [] ],
+    [ "ledStatus:C", "esp:GND.3", "black", [] ]
+  ],
+  "dependencies": {}
+}
