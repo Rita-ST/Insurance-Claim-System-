@@ -5,6 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:all": "concurrently -n api,ui -c yellow,cyan \"npm:dev:backend\" \"npm:dev\"",
+    "setup": "npm install && npm --prefix backend install",
+    "test": "npm --prefix backend test",
     "build": "vite build",
     "preview": "vite preview"
   },
@@ -16,6 +20,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.1.0",
     "tailwindcss": "^4.3.5",
     "vite": "^8.3.8"
   }
