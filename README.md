@@ -108,16 +108,16 @@ Open http://localhost:5173 and use **Try it** on the *Live events* page:
 | Fraud ring | `CLAIM_VELOCITY`, `DUPLICATE_CLAIM` and `COPY_PASTE_DESCRIPTION` fire |
 | GPS spoofing attack | `IMPOSSIBLE_TRAVEL` (Warsaw → Berlin in 4 s) and `TELEMETRY_REPLAY` fire |
 
-## Hardware (ESP32 in Wokwi)
+## Connected car: MQTT devices
 
-| Device | Role | Event | Endpoint |
-| :--- | :--- | :--- | :--- |
-| Crash sensor: CRASH/SOS button (interrupt, GPIO 14), G-force slider (GPIO 34) | producer | `accident.detected` | `POST /api/accident-events` |
-| Dispatch alert: red/blue LEDs (GPIO 4/5), buzzer (GPIO 25) | consumer | `emergency.dispatched` | `GET /api/dispatch-latest` (polling) |
-| Branch kiosk | producer | `kiosk.request.created` | `POST /api/kiosk-events` |
+A **telematics box** (ESP32 + MPU6050 + SOS button) publishes `accident.detected`, `driving.harsh_braking` and heartbeats over MQTT. A **driver display** (ESP32 + OLED + buzzer) subscribes and tells the driver that help is on the way. Every message is signed with HMAC-SHA256; forged or replayed messages are rejected and shown as security alerts.
 
-- Crash sensor simulation: https://wokwi.com/projects/481222649888585729
-- Sketches are in [`producer/`](producer/). To reach a local backend from Wokwi, expose port 4000 with a tunnel (for example `cloudflared tunnel --url http://localhost:4000`) and put the URL in the sketch, or paste Serial Monitor lines into `node producer/bridge.js`.
+| Device | Wokwi | Role |
+| :--- | :--- | :--- |
+| Telematics box | YOUR_TELEMATICS_LINK | Producer |
+| Driver display | YOUR_DISPLAY_LINK | Consumer |
+
+Code: [`devices/`](devices/)
 
 ## API
 
