@@ -69,3 +69,13 @@ Example payloads:
 | :--- | :--- | :--- | :--- |
 | system.dead_lettered | A handler failed 3 times | Event bus | Entry added to the dead-letter queue |
 | system.dead_letter_recovered | A dead letter was retried successfully | Event bus | Entry removed from the dead-letter queue |
+
+## Connected car events (MQTT)
+
+| Event Name | Purpose | Producer | Handler(s) | Post-Processing Action |
+| :--- | :--- | :--- | :--- | :--- |
+| driving.harsh_braking | Hard braking detected | Telematics box (MPU6050) | — | Counted per vehicle (driving behaviour) |
+| device.online | Device started sending | Device gateway | — | Device marked online |
+| device.offline | No heartbeat for 45 s | Device gateway | — | Security alert DEVICE_OFFLINE |
+| device.message_rejected | Bad signature, replay, old timestamp or unknown device | Device gateway | — | Security alert, no claim opened |
+| claim.status (MQTT only) | Claim status for the driver | driver-display handler | Driver display | Shown on the OLED |
